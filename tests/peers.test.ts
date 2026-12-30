@@ -26,6 +26,20 @@ describe('peer 名录', () => {
     expect(reg.get('COO-3M7QA-9K2PD')?.address).toBe('192.168.1.7');
   });
 
+  it('默认容忍 60 秒：一分钟内的沉默不算掉线', () => {
+    let now = 1_000;
+    const reg = new PeerRegistry({ now: () => now });
+    reg.observe(ann(), '10.0.0.2');
+    // 以前 20 秒就掉；现在网络抖一下、广播晚到几轮都不该判离线
+    now += 59_000;
+    expect(reg.sweep()).toHaveLength(0);
+    expect(reg.get('COO-3M7QA-9K2PD')?.online).toBe(true);
+    // 真的安静超过一分钟才掉
+    now += 2_000;
+    expect(reg.sweep()).toHaveLength(1);
+    expect(reg.get('COO-3M7QA-9K2PD')?.online).toBe(false);
+  });
+
   it('超时掉线但记录留着，回来算重新上线', () => {
     let now = 1_000;
     const reg = new PeerRegistry({ now: () => now, offlineMs: 5_000 });

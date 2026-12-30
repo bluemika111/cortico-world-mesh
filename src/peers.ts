@@ -7,6 +7,15 @@ import { cleanName } from './protocol.ts';
 
 export const NOTE_MAX = 200;
 
+/**
+ * 多久没广播算离线。
+ *
+ * 以前是 20 秒：每 5 秒喊一声，丢 4 个包就判离线。Wi-Fi 省电、系统忙、休眠唤醒、
+ * 路由器抽一下，都会让一两轮广播晚到，于是人频繁「掉线又立刻回来」，还每次都推一条事件。
+ * 60 秒容得下连续 11 轮没听到，仍能在一分钟左右发现真的走了，对聊天够用。
+ */
+export const DEFAULT_OFFLINE_MS = 60_000;
+
 export interface PeerRecord {
   id: string;
   /** 她自己报的名字，可能每次启动都不同。 */
@@ -78,7 +87,7 @@ export class PeerRegistry {
   }
 
   private get offlineMs(): number {
-    return this.opts.offlineMs ?? 20_000;
+    return this.opts.offlineMs ?? DEFAULT_OFFLINE_MS;
   }
 
   observe(a: Announcement, address: string, via: 'lan' | 'hub' = 'lan'): ObserveResult {

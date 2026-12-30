@@ -71,6 +71,12 @@ const OVERLAY_MAX_FIGURES = 4;
 
 /** 多久扫一次掉线的人。 */
 const SWEEP_MS = 5_000;
+/**
+ * 两次扫描之间如果隔了这么久，说明进程被挂起过（系统休眠、卡顿）。
+ * 这一次不判离线：醒来后广播还没发出去，按挂起前的 lastSeen 一刀切只会制造假掉线。
+ * 跳过这一轮，给广播重新到达的机会。
+ */
+const SWEEP_SUSPEND_GAP_MS = 30_000;
 
 /** 所有工具的声明；定义里的 describe 与 `tools()` 都取它。 */
 export const MESH_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
@@ -216,6 +222,8 @@ export class MeshWorld implements World {
   private host: WorldHost | null = null;
   private running = false;
   private timer: NodeJS.Timeout | null = null;
+  /** 上一次运行离线扫描的时刻；用来发现进程被挂起过（休眠、长时间卡顿）。 */
+  private lastSweepAt = 0;
   private discovery: Discovery | null = null;
   private server: RunningServer | null = null;
   private overlay: OverlayHandle | null = null;
@@ -436,6 +444,7 @@ export class MeshWorld implements World {
     await this.push('mesh.started', this.startedText(), { trigger: 'piggyback' }, { origin: 'internal' });
 
     if (this.opts.cfg.autoOverlay && this.httpPort > 0) this.setOverlay(true);
+    this.lastSweepAt = this.clock();
     this.scheduleSweep(host);
     // 用户可能在桌宠里换装：隔一会儿问一次，换了下一次广播就带上。
     this.skinTimer = setInterval(() => void this.refreshSelfSkin(), 15_000);
@@ -674,14 +683,19 @@ export class MeshWorld implements World {
   private scheduleSweep(host: WorldHost): void {
     if (!this.running) return;
     this.timer = setTimeout(() => {
-      const dropped = this.sweepDropped();
-      const hubDown = this.hubStatus !== 'online';
-      for (const peer of dropped) {
-        // 服务端连着时她不会走到这里；走到就是服务端那边断了，别让她以为是对方关机。
-        const note = hubDown && peer.via === 'hub'
-          ? '和服务端连不上了，不一定是她走了，连回来会自己上线。'
-          : undefined;
-        void this.push('mesh.peer.left', renderLeft(peer, this.opts.timezone, note), { trigger: 'piggyback' });
+      const now = this.clock();
+      const gap = this.lastSweepAt ? now - this.lastSweepAt : SWEEP_MS;
+      this.lastSweepAt = now;
+      if (gap <= SWEEP_SUSPEND_GAP_MS) {
+        const dropped = this.sweepDropped();
+        const hubDown = this.hubStatus !== 'online';
+        for (const peer of dropped) {
+          // 服务端连着时她不会走到这里；走到就是服务端那边断了，别让她以为是对方关机。
+          const note = hubDown && peer.via === 'hub'
+            ? '和服务端连不上了，不一定是她走了，连回来会自己上线。'
+            : undefined;
+          void this.push('mesh.peer.left', renderLeft(peer, this.opts.timezone, note), { trigger: 'piggyback' });
+        }
       }
       // 顺手看一眼立绘墙的摆法：设置页改的是活配置，只有这里知道要重开窗口。
       this.syncOverlayPlace();
@@ -693,10 +707,11 @@ export class MeshWorld implements World {
   /**
    * 这一轮该把谁判成离线。
    *
-   * 广播模式下每台机器每 5 秒喊一声，20 秒没动静就是真走了。
+   * 广播模式下每台机器每 5 秒喊一声，`DEFAULT_OFFLINE_MS`（60 秒）没动静才判定离线——
+   * 容忍 Wi-Fi 省电、系统忙、休眠唤醒时丢掉的十来轮广播。
    * 服务模式不一样：那边**没有广播**，谁在线由服务端的成员表说了算，而服务端只在
    * 有人进出时才推一次 `members`——连着半小时没人进出，两个人好好在线，
-   * 本地却按「20 秒没广播」把她们全标成离线，而服务端还看着她们在。
+   * 本地却按超时把她们全标成离线，而服务端还看着她们在。
    *
    * 所以服务端连着的时候，它的人一律不归本地计时器管；
    * 一旦连不上（backoff / closed / 没配地址），才回落到本地超时——

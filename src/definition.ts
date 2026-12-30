@@ -78,8 +78,8 @@ export const MESH: WorldDefinition<MeshConfigSection> = {
       {
         type: 'mesh.peer.left',
         description: {
-          zh: '一个 coo 超过二十秒没有广播，判定离线；记录和备注都留着。',
-          en: 'A Coo stopped announcing for twenty seconds and is marked offline; the record and the note stay.',
+          zh: '一个 coo 超过六十秒没有广播，判定离线；记录和备注都留着。',
+          en: 'A Coo stopped announcing for sixty seconds and is marked offline; the record and the note stay.',
         },
       },
       {
